@@ -1,6 +1,6 @@
 /* Dziennik Auta – service worker (praca offline).
    Po każdej zmianie plików zwiększ numer w VERSION, aby wymusić aktualizację. */
-const VERSION = 'dziennik-auta-v1.4.0';
+const VERSION = 'dziennik-auta-v1.5.0';
 const ASSETS = [
   './',
   'index.html',
@@ -10,6 +10,8 @@ const ASSETS = [
   'regparse.js',
   'scanlib.js',
   'push.js',
+  'km/fflate.min.js',
+  'km/jsqr.min.js',
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png',

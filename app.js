@@ -5,7 +5,7 @@
 (() => {
 'use strict';
 
-const APP_VER = '1.4.0';
+const APP_VER = '1.5.0';
 const KEY = 'dziennik-auta:v1';
 
 /* ---------- narzędzia ---------- */
@@ -124,7 +124,7 @@ const COLORS = ['#6d4aff', '#0ea5e9', '#10b981', '#f43f5e', '#f59e0b', '#ec4899'
 const STATIONS = ['Orlen', 'BP', 'Shell', 'Circle K', 'MOL', 'Moya', 'Amic', 'Auchan', 'Carrefour', 'Intermarché', 'Lidl (ładowarka)', 'GreenWay', 'Tauron (ładowarka)'];
 
 /* ---------- stan ---------- */
-const DEF = () => ({ v: 1, vehicles: [], fuels: [], services: [], reminders: [], shops: [], active: null, notified: {}, settings: { theme: 'auto', lead: 30, notif: false, hideInstall: false } });
+const DEF = () => ({ v: 1, vehicles: [], fuels: [], services: [], reminders: [], shops: [], trips: [], tripsDel: [], active: null, notified: {}, settings: { theme: 'auto', lead: 30, notif: false, hideInstall: false } });
 let S = load();
 function load() {
   try {
@@ -134,7 +134,7 @@ function load() {
   return DEF();
 }
 function persist() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Brak miejsca w pamięci urządzenia'); } pushSoon(); }
-const ui = { tab: 'home', period: 'y', all: false, svcF: 'all', svcQ: '', rp: { costs: true, fuel: true, photos: false } };
+const ui = { kmM: null, tab: 'home', period: 'y', all: false, svcF: 'all', svcQ: '', rp: { costs: true, fuel: true, photos: false } };
 let deferredInstall = null;
 
 const veh = () => S.vehicles.find(v => v.id === S.active) || S.vehicles[0];
@@ -446,6 +446,7 @@ function openSheet(title, body, mount) {
   return sh;
 }
 function closeSheet() {
+  kmStop();
   if (!sheetOpen) return; sheetOpen = false;
   const root = $('#sheet-root'); root.classList.add('closing');
   setTimeout(() => { if (!sheetOpen) { root.classList.remove('open', 'closing'); root.innerHTML = ''; } }, 300);
@@ -495,7 +496,7 @@ function render({ enter = false } = {}) {
   document.body.classList.toggle('empty', !has);
   if (has && !S.vehicles.some(v => v.id === S.active)) S.active = S.vehicles[0].id;
   renderTop(); renderTabs();
-  const views = { home: viewHome, reminders: viewReminders, fuel: viewFuel, service: viewService };
+  const views = { home: viewHome, reminders: viewReminders, fuel: viewFuel, service: viewService, km: viewKm };
   $('#main').innerHTML = `<section class="view ${enter ? 'enter' : ''}">${has ? views[ui.tab]() : viewWelcome()}</section>`;
   if (enter) runCounters($('#main'));
   hydratePhotos($('#main')); hydratePhotos($('#top'));
@@ -590,6 +591,8 @@ function viewHome() {
     <div class="glass tile" style="--tc:#34d399"><span class="ti">${ic('road', 19)}</span><span class="lb">Koszt kilometra</span><span class="vl num">${st.costKm ? `${cnt(st.costKm, 2)}<small>zł/km</small>` : '—'}</span><span class="sb">${st.kmRange ? 'przejechano ok. ' + kmf(st.kmRange) : 'za mało danych'}</span></div>
     <div class="glass tile" style="--tc:#fbbf24"><span class="ti">${ic('fuel', 19)}</span><span class="lb">Tankowania</span><span class="vl num">${cnt(st.fills, 0)}<small>wpisów</small></span><span class="sb">${st.avgPrice ? 'śr. cena ' + N2.format(st.avgPrice) + ' zł/' + unitU : 'brak danych'}</span></div>
   </div>
+
+  ${(() => { const mk = today().slice(0, 7), l = kmMonth(v.id, mk), any = kmTrips(v.id).length; return `<button class="glass item rise kmkarta" style="--i:4" data-act="km"><span class="ico" style="--tc:#22d3ee">${ic('road', 21)}</span><span class="mid"><b>Kilometrówka${any ? ' – ' + esc(fmtM(mk)) : ''}</b><small>${!any ? 'jazdy służbowe z radia X5 System – zeskanuj kod' : l.length ? l.length + ' ' + plural(l.length, 'jazda służbowa', 'jazdy służbowe', 'jazd służbowych') + ' · ' + N1.format(kmSum(l)) + ' km' : 'w tym miesiącu jeszcze bez jazd'}</small></span>${ic('chev', 18)}</button>`; })()}
 
   <div class="glass card rise" style="--i:4"><h3>Koszty miesięczne</h3><p class="hint">Ostatnie 6 miesięcy</p>${barChart(monthly(v.id))}<div class="legend"><span style="--c:#22d3ee"><i></i>Paliwo</span><span style="--c:#a78bfa"><i></i>Serwis i inne</span></div></div>
 
@@ -727,6 +730,12 @@ const acts = {
   demo: () => { if (S.vehicles.length && !confirm('Wczytanie danych demo doda przykładowe pojazdy do Twoich danych. Kontynuować?')) return; loadDemo(); closeSheet(); render({ enter: true }); toast('Wczytano dane demonstracyjne'); },
   wipe: () => { if (confirm('Usunąć WSZYSTKIE dane z tego urządzenia? Tej operacji nie można cofnąć. Zrób wcześniej kopię zapasową.')) { S = DEF(); persist(); closeSheet(); ui.tab = 'home'; render({ enter: true }); } },
   trip: () => tripSheet(),
+  km: () => { closeSheet(); go('km'); },
+  'km-scan': () => kmScanSheet(null),
+  'km-m': d => { ui.kmM = kmMonthShift(ui.kmM || today().slice(0, 7), +d); render(); },
+  'km-edit': id => kmEditSheet(id),
+  'km-print': () => kmPrintSheet(),
+  'km-csv': () => kmCSV(),
   shops: () => shopsSheet(),
   'shop-new': () => shopSheet(),
   'shop-edit': id => shopSheet(id),
@@ -739,7 +748,8 @@ const acts = {
     if (kind === 'svc') S.services = S.services.filter(x => x.id !== id);
     if (kind === 'rem') S.reminders = S.reminders.filter(x => x.id !== id);
     if (kind === 'shop') S.shops = S.shops.filter(x => x.id !== id);
-    if (kind === 'veh') { S.vehicles = S.vehicles.filter(x => x.id !== id); S.fuels = S.fuels.filter(x => x.vid !== id); S.services = S.services.filter(x => x.vid !== id); S.reminders = S.reminders.filter(x => x.vid !== id); if (S.active === id) S.active = S.vehicles[0]?.id || null; }
+    if (kind === 'trip') { S.trips = (S.trips || []).filter(x => x.id !== id); (S.tripsDel = S.tripsDel || []).push(id); }
+    if (kind === 'veh') { S.vehicles = S.vehicles.filter(x => x.id !== id); S.fuels = S.fuels.filter(x => x.vid !== id); S.services = S.services.filter(x => x.vid !== id); S.reminders = S.reminders.filter(x => x.vid !== id); S.trips = (S.trips || []).filter(x => x.vid !== id); if (S.active === id) S.active = S.vehicles[0]?.id || null; }
     persist(); closeSheet(); render(); vibrate(14);
   },
   'rp-close': () => closeReport(),
@@ -1045,6 +1055,7 @@ function settingsSheet() {
   <div class="set-h">Eksport i kopia danych</div><div class="rows">
     ${R('report', 'file', '#a78bfa', 'Raport serwisowy (PDF)', 'Historia do sprzedaży auta')}${R('csv', 'download', '#34d399', 'Eksport do Excela (CSV)', 'Tankowania i serwisy, ' + veh().name)}${R('json', 'db', '#22d3ee', 'Kopia zapasowa (JSON)', 'Wszystkie dane — do przeniesienia na inny telefon')}${R('import', 'upload', '#fbbf24', 'Przywróć z kopii', 'Zastępuje obecne dane')}</div>
   <div class="set-h">Narzędzia</div><div class="rows">
+    ${R('km', 'road', '#22d3ee', 'Kilometrówka', 'Jazdy służbowe z radia X5 System – ewidencja do PDF')}
     ${R('shops', 'store', '#60a5fa', 'Moje warsztaty', 'Katalog sprawdzonych serwisów')}
     ${R('trip', 'calc', '#f472b6', 'Kalkulator kosztu trasy', 'Ile kosztuje przejazd i ile na osobę')}
     ${L('https://www.ufg.pl/', 'shield', '#34d399', 'Sprawdź OC w UFG', 'Ubezpieczeniowy Fundusz Gwarancyjny')}
@@ -1253,10 +1264,287 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInsta
 addEventListener('appinstalled', () => { deferredInstall = null; toast('Zainstalowano Dziennik Auta'); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); checkNotifications(); } });
 
+/* ---------- KILOMETRÓWKA: jazdy służbowe z radia X5 System ----------
+   Radio w aucie (X5 System) zapisuje jazdy służbowe bez internetu i pokazuje je jako kody QR (adres strony z danymi po #km=).
+   Kod może być jeden albo kilka – składamy je tutaj, w telefonie; nic nie idzie na żaden serwer. Adresy (miejscowość, numer)
+   dopisujemy z OpenStreetMap, gdy telefon ma internet. Z tego miesięczna ewidencja przebiegu do druku/PDF i CSV. */
+const KM_CZ = 'dziennik-auta:km-czesci:';
+const kmPlate = s => String(s || '').replace(/\s+/g, '').toUpperCase();
+const kmTrips = vid => (S.trips || []).filter(t => t.vid === vid);
+const kmMonth = (vid, m) => kmTrips(vid).filter(t => t.date.slice(0, 7) === m).sort((a, b) => a.start - b.start);
+const kmSum = a => Math.round(a.reduce((s, t) => s + (+t.km || 0), 0) * 10) / 10;
+const kmTime = ms => { const d = new Date(ms); return d.getHours() + ':' + pad(d.getMinutes()); };
+function kmPlace(label, addr) {
+  if (!label) return addr || '?';
+  if (label === 'Dom') return addr ? 'Dom (' + addr + ')' : 'Dom';
+  if (label.includes(',') || !addr) return label;
+  return addr;
+}
+const kmFrom = t => t.edFrom ? t.from : kmPlace(t.from, t.fromAddr);
+const kmTo = t => t.edTo ? t.to : kmPlace(t.to, t.toAddr);
+
+function kmLib(src, glob) {
+  return new Promise((res, rej) => {
+    if (window[glob]) return res(window[glob]);
+    const s = document.createElement('script'); s.src = src;
+    s.onload = () => window[glob] ? res(window[glob]) : rej(new Error('Nie wczytano biblioteki'));
+    s.onerror = () => rej(new Error('Brak biblioteki – otwórz Dziennik raz z internetem'));
+    document.head.appendChild(s);
+  });
+}
+/** #km=<zestaw>.<nr>.<ile>.<dane> → kawałek; null, gdy to nie kod z radia. */
+function kmParse(u) {
+  const i = String(u || '').indexOf('#km='); if (i < 0) return null;
+  const c = u.slice(i + 4).split('.'); if (c.length < 4) return null;
+  const p = { set: c[0], nr: +c[1], n: +c[2], data: c.slice(3).join('.') };
+  return p.set && p.nr >= 1 && p.n >= p.nr && /^[\w-]+$/.test(p.data) ? p : null;
+}
+function kmStore(p) {
+  let o = {}; try { o = JSON.parse(localStorage.getItem(KM_CZ + p.set) || '{}'); } catch (e) {}
+  o.n = p.n; o.t = Date.now(); o.p = o.p || {}; o.p[p.nr] = p.data;
+  try {
+    localStorage.setItem(KM_CZ + p.set, JSON.stringify(o));
+    for (let i = localStorage.length - 1; i >= 0; i--) {   // stare, niedokończone zestawy (starsze niż 3 dni)
+      const k = localStorage.key(i);
+      if (k && k.startsWith(KM_CZ) && k !== KM_CZ + p.set) { try { if (Date.now() - JSON.parse(localStorage.getItem(k)).t > 3 * 864e5) localStorage.removeItem(k); } catch (e) { localStorage.removeItem(k); } }
+    }
+  } catch (e) {}
+  return o;
+}
+const kmHave = o => Object.keys(o.p || {}).length;
+async function kmDecode(o) {
+  const f = await kmLib('km/fflate.min.js', 'fflate');
+  let b = ''; for (let i = 1; i <= o.n; i++) b += o.p[i];
+  b = b.replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '=';
+  const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return JSON.parse(new TextDecoder().decode(f.inflateSync(u)));
+}
+/** Auto z radia: po numerze rejestracyjnym; jedno auto bez numeru dostaje numer; nie ma żadnego – zakładamy BMW X5. */
+function kmVehicle(nr) {
+  let v = nr && S.vehicles.find(x => kmPlate(x.plate) === kmPlate(nr));
+  if (!v && S.vehicles.length === 1 && (!S.vehicles[0].plate || !nr)) { v = S.vehicles[0]; if (nr && !v.plate) v.plate = nr; }
+  if (!v && S.vehicles.length > 1) v = veh();
+  if (!v) {
+    v = { id: uid(), name: 'BMW X5', make: 'BMW', model: 'X5 (E53) 3.0d', year: 2003, plate: nr || '', vin: '', fuel: 'on', odo: '', color: COLORS[S.vehicles.length % COLORS.length], body: 'suv', photo: '' };
+    S.vehicles.push(v);
+  }
+  return v;
+}
+function kmImport(j) {
+  if (!j || !Array.isArray(j.t)) throw new Error('To nie są dane kilometrówki');
+  S.trips = S.trips || []; S.tripsDel = S.tripsDel || [];
+  const v = kmVehicle(j.nr); S.active = v.id;
+  if (j.kier && !S.settings.kierowca) S.settings.kierowca = j.kier;
+  if (Array.isArray(j.lic) && j.lic[0] > 0) { v.kmLic = { km: j.lic[0], t: j.lic[1] * 1000 }; bumpOdo(v.id, j.lic[0]); }
+  let nowe = 0, zm = 0;
+  for (const r of j.t) {
+    const id = 'x5-' + r[0];
+    if (S.tripsDel.includes(id)) continue;
+    const start = r[0] * 1000, d = {
+      vid: v.id, start, end: start + r[1] * 1000, date: iso(new Date(start)),
+      s: r[2] ? [r[2] / 1e5, r[3] / 1e5] : null, e: r[4] ? [r[4] / 1e5, r[5] / 1e5] : null, km: r[6] / 10,
+      from: r[7] || '', to: r[8] || '', purpose: r[9] || ''
+    };
+    const t = S.trips.find(x => x.id === id);
+    if (!t) { S.trips.push({ id, src: 'x5', ...d }); nowe++; continue; }
+    // poprawki zrobione w telefonie zostają
+    const before = JSON.stringify(t);
+    Object.assign(t, { vid: d.vid, start: d.start, end: d.end, date: d.date, s: d.s, e: d.e });
+    if (!t.edKm) t.km = d.km;
+    if (!t.edFrom) t.from = d.from;
+    if (!t.edTo) t.to = d.to;
+    if (!t.edPurpose && d.purpose) t.purpose = d.purpose;
+    if (JSON.stringify(t) !== before) zm++;
+  }
+  persist();
+  return { v, nowe, zm, ile: j.t.length, m: j.m };
+}
+/** Miejscowość i numer domu z OpenStreetMap (raz na sekundę, z pamięcią) – tylko gdy jest internet. */
+let kmGeoRun = false;
+async function kmGeocode() {
+  if (kmGeoRun || !navigator.onLine) return; kmGeoRun = true;
+  let cache = {}; try { cache = JSON.parse(localStorage.getItem('dziennik-auta:km-adresy') || '{}'); } catch (e) {}
+  const need = []; for (const t of S.trips || []) {
+    if (t.s && !t.fromAddr && !t.edFrom && !(t.from || '').includes(',')) need.push([t, 's', 'fromAddr']);
+    if (t.e && !t.toAddr && !t.edTo && !(t.to || '').includes(',')) need.push([t, 'e', 'toAddr']);
+  }
+  let zmiana = false;
+  for (const [t, k, pole] of need.slice(0, 120)) {
+    const key = t[k][0].toFixed(4) + ',' + t[k][1].toFixed(4);
+    let a = cache[key];
+    if (a === undefined) {
+      try {
+        const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${t[k][0]}&lon=${t[k][1]}&zoom=18&addressdetails=1&accept-language=pl`, { headers: { Accept: 'application/json' } });
+        if (!r.ok) break;
+        const ad = (await r.json()).address || {};
+        let ul = ad.road || ad.pedestrian || ad.square || ad.footway || '';
+        if (ul && ad.house_number) ul += ' ' + ad.house_number;
+        const msc = ad.city || ad.town || ad.village || ad.municipality || '';
+        a = [ul, msc].filter(Boolean).join(', ');
+        cache[key] = a;
+      } catch (e) { break; }
+      await new Promise(r => setTimeout(r, 1100));
+    }
+    if (a) { t[pole] = a; zmiana = true; }
+  }
+  try { localStorage.setItem('dziennik-auta:km-adresy', JSON.stringify(cache)); } catch (e) {}
+  kmGeoRun = false;
+  if (zmiana) { persist(); if (ui.tab === 'km' && !sheetOpen) render(); }
+}
+async function kmFinish(o) {
+  try {
+    const j = await kmDecode(o), r = kmImport(j);
+    try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith(KM_CZ)) localStorage.removeItem(k); } } catch (e) {}
+    if (r.m) ui.kmM = r.m;
+    closeSheet(); ui.tab = 'km'; render({ enter: true });
+    toast(r.nowe ? `Dodano ${r.nowe} ${plural(r.nowe, 'jazdę', 'jazdy', 'jazd')} z radia` : r.zm ? 'Zaktualizowano jazdy z radia' : 'Te jazdy już są w Dzienniku');
+    vibrate(14); kmGeocode();
+  } catch (e) { toast(e.message || 'Nie udało się odczytać kodów'); }
+}
+/** Po zeskanowaniu kodu aparatem: jest komplet – import; brakuje – skaner w Dzienniku zbiera resztę. */
+function kmContinue(p) {
+  const o = kmStore(p);
+  if (kmHave(o) >= o.n) return kmFinish(o);
+  ui.tab = 'km'; render({ enter: true });
+  setTimeout(() => kmScanSheet(p.set), 400);
+}
+let kmStream = null;
+function kmStop() { if (kmStream) { kmStream.getTracks().forEach(t => t.stop()); kmStream = null; } }
+function kmScanSheet(set) {
+  const st = () => { let o = {}; try { o = set ? JSON.parse(localStorage.getItem(KM_CZ + set) || '{}') : {}; } catch (e) {} return o; };
+  const o0 = st();
+  openSheet('Kody z radia', `<div class="kmscan"><video playsinline muted autoplay></video><i class="ramka"></i></div>
+    <p class="kmprog" id="km-prog">${o0.n ? `Mam ${kmHave(o0)} z ${o0.n}. Trzymaj telefon przy ekranie radia – kody zmieniają się same.` : 'Skieruj aparat na kod na ekranie radia (Ustawienia → Kilometrówka → Na telefon).'}</p>
+    <div class="kmdots" id="km-dots">${o0.n ? Array.from({ length: o0.n }, (_, i) => `<i class="${o0.p[i + 1] ? 'on' : ''}"></i>`).join('') : ''}</div>`, async sh => {
+    const video = $('video', sh), cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+    let jsQR;
+    try {
+      jsQR = await kmLib('km/jsqr.min.js', 'jsQR');
+      kmStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
+      video.srcObject = kmStream; await video.play();
+    } catch (e) {
+      $('#km-prog', sh).textContent = e && e.name === 'NotAllowedError' ? 'Zezwól na aparat (Ustawienia iPhone’a → Safari → Aparat) i spróbuj ponownie.'
+        : e && /Brak biblioteki/.test(e.message || '') ? e.message : 'Nie udało się włączyć aparatu. Zamknij i spróbuj jeszcze raz albo zeskanuj kod zwykłym aparatem iPhone’a.';
+      return;
+    }
+    const krok = () => {
+      if (!kmStream || !sh.isConnected) { kmStop(); return; }
+      if (video.readyState >= 2 && video.videoWidth) {
+        const sc = Math.min(1, 900 / video.videoWidth); cv.width = Math.round(video.videoWidth * sc); cv.height = Math.round(video.videoHeight * sc);
+        cx.drawImage(video, 0, 0, cv.width, cv.height);
+        const kod = jsQR(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
+        const p = kod && kmParse(kod.data);
+        if (p && (!set || p.set === set)) {
+          set = p.set; const o = kmStore(p);
+          $('#km-prog', sh).textContent = kmHave(o) >= o.n ? 'Mam wszystko – wczytuję jazdy…' : `Mam ${kmHave(o)} z ${o.n}. Trzymaj telefon przy ekranie radia.`;
+          $('#km-dots', sh).innerHTML = Array.from({ length: o.n }, (_, i) => `<i class="${o.p[i + 1] ? 'on' : ''}"></i>`).join('');
+          if (kmHave(o) >= o.n) { kmStop(); vibrate(20); kmFinish(o); return; }
+        }
+      }
+      requestAnimationFrame(krok);
+    };
+    requestAnimationFrame(krok);
+  });
+}
+function kmMonthShift(m, d) { const [y, mm] = m.split('-').map(Number), x = new Date(y, mm - 1 + d, 1); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}`; }
+function viewKm() {
+  const v = veh(), m = ui.kmM || today().slice(0, 7), list = kmMonth(v.id, m), km = kmSum(list);
+  const days = new Set(list.map(t => t.date)).size, any = kmTrips(v.id).length;
+  const now = today().slice(0, 7);
+  const head = `<div class="sec-h rise" style="--i:0;margin-top:4px"><h2>Kilometrówka</h2><button class="link" data-act="km-scan">${ic('camera', 16)} Skanuj z radia</button></div>
+    <div class="kmmies rise" style="--i:1"><button class="sq" data-act="km-m:-1" aria-label="Poprzedni miesiąc">${ic('chev', 18)}</button><b>${esc(fmtM(m))}</b><button class="sq" data-act="km-m:1" aria-label="Następny miesiąc" ${m >= now ? 'disabled' : ''}>${ic('chev', 18)}</button></div>`;
+  if (!any) return head + `<div class="glass empty rise" style="--i:2"><span class="eic">${ic('road', 30)}</span><h3>Jazdy służbowe z radia</h3>
+      <p>W aucie stuknij teczkę obok zegara, kiedy jedziesz służbowo – radio zapisze trasę i kilometry bez internetu. Potem w radiu: <b>Ustawienia → Kilometrówka → Na telefon</b> i zeskanuj kod aparatem iPhone’a.</p>
+      <button class="btn" data-act="km-scan">${ic('camera', 19)} Skanuj kod z radia</button></div>`;
+  const byDay = {}; for (const t of list) (byDay[t.date] = byDay[t.date] || []).push(t);
+  const brakCelu = list.filter(t => !t.purpose).length;
+  return head + `
+  <div class="tiles rise" style="--i:2">
+    <div class="glass tile" style="--tc:#22d3ee"><span class="ti">${ic('road', 19)}</span><span class="lb">Kilometry służbowe</span><span class="vl num">${cnt(km, 1)}<small>km</small></span><span class="sb">${list.length ? 'średnio ' + N1.format(km / list.length) + ' km na jazdę' : 'brak jazd w tym miesiącu'}</span></div>
+    <div class="glass tile" style="--tc:#a78bfa"><span class="ti">${ic('cal', 19)}</span><span class="lb">Jazdy</span><span class="vl num">${cnt(list.length, 0)}<small>${plural(list.length, 'jazda', 'jazdy', 'jazd')}</small></span><span class="sb">${days} ${plural(days, 'dzień', 'dni', 'dni')} w trasie</span></div>
+  </div>
+  ${list.length ? `<div class="kmakcje rise" style="--i:3"><button class="btn" data-act="km-print">${ic('file', 18)} Ewidencja (PDF)</button><button class="btn ghost" data-act="km-csv">${ic('download', 18)} CSV</button></div>` : ''}
+  ${brakCelu ? `<div class="glass tip rise" style="--i:3;--tc:#fbbf24"><span class="ti">${ic('alert', 18)}</span><p>${brakCelu} ${plural(brakCelu, 'jazda nie ma', 'jazdy nie mają', 'jazd nie ma')} celu wyjazdu – dotknij jazdy, żeby dopisać.</p></div>` : ''}
+  ${Object.keys(byDay).sort().reverse().map((d, i) => `<div class="rise" style="--i:${4 + Math.min(i, 6)}"><div class="sec-h"><h2 style="font-size:15px">${esc(P(d).toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' }))}</h2><span class="muted-s">${N1.format(kmSum(byDay[d]))} km</span></div>
+    <div class="list">${byDay[d].map(t => `<button class="glass item kmjazda" data-act="km-edit:${t.id}"><span class="ico" style="--tc:#22d3ee">${ic('road', 20)}</span><span class="mid"><b>${esc(kmFrom(t))} → ${esc(kmTo(t))}</b><small>${kmTime(t.start)}–${kmTime(t.end)} · ${t.purpose ? esc(t.purpose) : '<em class="brak">dopisz cel wyjazdu</em>'}</small></span><span class="end"><b>${N1.format(t.km)} km</b></span></button>`).join('')}</div></div>`).join('')}
+  ${!list.length ? `<div class="glass empty rise" style="--i:4"><h3>Brak jazd w tym miesiącu</h3><p>Zmień miesiąc strzałkami albo zeskanuj nowe kody z radia.</p></div>` : ''}
+  <p class="note" style="text-align:center;margin-top:16px">Przebieg z GPS radia X5 System. Adresy uzupełnia OpenStreetMap, gdy telefon ma internet.</p>`;
+}
+function kmEditSheet(id) {
+  const t = (S.trips || []).find(x => x.id === id); if (!t) return;
+  openSheet('Jazda służbowa', `<form class="form" autocomplete="off">
+    <p class="note">${esc(P(t.date).toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}, ${kmTime(t.start)}–${kmTime(t.end)}</p>
+    ${fld('Cel wyjazdu', inp('purpose', t.purpose, 'placeholder="np. Prezentacja mieszkania – ul. Dietla 14"'))}
+    ${fld('Skąd', inp('from', kmFrom(t)))}${fld('Dokąd', inp('to', kmTo(t)))}
+    <div class="row2">${fld('Kilometry', unitIn('km', t.km, 'km', 'type="number" inputmode="decimal" step="0.1" min="0"'))}<div></div></div>
+    <div class="sh-actions"><button class="btn" type="submit">${ic('check', 19)} Zapisz</button><button class="btn ghost" type="button" data-act="del:trip.${t.id}">${ic('trash', 18)} Usuń</button></div></form>`, sh => {
+    const f = fm($('form', sh));
+    $('form', sh).addEventListener('submit', e => {
+      e.preventDefault();
+      const p = f.purpose.value.trim(), fr = f.from.value.trim(), to = f.to.value.trim(), km = num(f.km.value);
+      if (p !== t.purpose) { t.purpose = p; t.edPurpose = true; }
+      if (fr !== kmFrom(t)) { t.from = fr; t.edFrom = true; }
+      if (to !== kmTo(t)) { t.to = to; t.edTo = true; }
+      if (km >= 0 && km !== t.km) { t.km = Math.round(km * 10) / 10; t.edKm = true; }
+      persist(); closeSheet(); render(); toast('Zapisano'); vibrate();
+    });
+  });
+}
+function kmCSV() {
+  const v = veh(), m = ui.kmM || today().slice(0, 7), list = kmMonth(v.id, m), q = x => { x = String(x ?? ''); return /[;"\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+  const rows = [['Lp.', 'Data', 'Od', 'Do', 'Cel wyjazdu', 'Skąd', 'Dokąd', 'Km', 'Kierujący']];
+  list.forEach((t, i) => rows.push([i + 1, t.date, kmTime(t.start), kmTime(t.end), t.purpose, kmFrom(t), kmTo(t), String(t.km).replace('.', ','), S.settings.kierowca || '']));
+  rows.push(['', '', '', '', '', '', 'Razem', String(kmSum(list)).replace('.', ','), '']);
+  download(`kilometrowka-${slug(v)}-${m}.csv`, '\ufeff' + rows.map(r => r.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+  toast('Pobrano CSV');
+}
+function kmPrintSheet() {
+  const v = veh(), m = ui.kmM || today().slice(0, 7), list = kmMonth(v.id, m), km = kmSum(list);
+  const zap = (v.kmMies || {})[m] || {}, lic = v.kmLic;
+  const od = zap.od ?? (lic && iso(new Date(lic.t)).slice(0, 7) <= m ? lic.km : '');
+  openSheet('Ewidencja przebiegu', `<form class="form" autocomplete="off">
+    <p class="note">${esc(fmtM(m))} · ${list.length} ${plural(list.length, 'jazda', 'jazdy', 'jazd')} · ${N1.format(km)} km. Sprawdź dane – trafią na wydruk.</p>
+    <div class="row2">${fld('Numer rejestracyjny', inp('plate', v.plate || '', 'placeholder="KR 12345"'))}${fld('Kierujący', inp('kier', S.settings.kierowca || '', 'placeholder="Imię i nazwisko"'))}</div>
+    <div class="row2">${fld('Licznik na początek miesiąca', unitIn('od', od, 'km', 'type="number" inputmode="numeric"'))}${fld('Licznik na koniec miesiąca', unitIn('do', zap.do ?? (od !== '' ? Math.round(+od + km) : ''), 'km', 'type="number" inputmode="numeric"'))}</div>
+    <p class="note">Stan licznika przepisz z auta. Jeśli jeździsz też prywatnie, koniec nie będzie równy początek + kilometry służbowe.</p>
+    <div class="sh-actions"><button class="btn" type="submit">${ic('file', 19)} Pokaż ewidencję</button></div></form>`, sh => {
+    const f = fm($('form', sh));
+    $('form', sh).addEventListener('submit', e => {
+      e.preventDefault();
+      v.plate = f.plate.value.trim().toUpperCase(); S.settings.kierowca = f.kier.value.trim();
+      v.kmMies = v.kmMies || {}; v.kmMies[m] = { od: f.od.value === '' ? null : num(f.od.value), do: f.do.value === '' ? null : num(f.do.value) };
+      persist(); closeSheet(); kmReport(m);
+    });
+  });
+}
+function kmReport(m) {
+  const v = veh(), list = kmMonth(v.id, m), km = kmSum(list), z = (v.kmMies || {})[m] || {}, kier = S.settings.kierowca || '';
+  const [y, mm] = m.split('-').map(Number), ost = new Date(y, mm, 0).getDate();
+  const r = $('#report');
+  r.innerHTML = `<div class="rp-bar no-print"><button class="btn ghost" data-act="rp-close">${ic('x', 17)} Zamknij</button><span class="sp"></span><button class="btn" data-act="rp-print">${ic('file', 17)} PDF / Drukuj</button></div>
+    <div class="rp-paper"><style>${REPORT_CSS}</style><div class="rp">
+    <div class="hd"><div><div class="brand">Ewidencja przebiegu pojazdu</div><h1>${esc(fmtM(m))}</h1></div>${v.plate ? `<span class="plate"><i>PL</i><b>${esc(v.plate)}</b></span>` : ''}</div>
+    <div class="kv"><div><span>Numer rejestracyjny</span><b>${esc(v.plate || '—')}</b></div><div><span>Pojazd</span><b>${esc([v.make, v.model].filter(Boolean).join(' ') || v.name)}</b></div>
+      <div><span>Okres</span><b>01.${pad(mm)}.${y} – ${ost}.${pad(mm)}.${y}</b></div><div><span>Kierujący</span><b>${esc(kier || '—')}</b></div>
+      <div><span>Stan licznika na początek okresu</span><b>${z.od != null ? N0.format(z.od) + ' km' : '—'}</b></div><div><span>Stan licznika na koniec okresu</span><b>${z.do != null ? N0.format(z.do) + ' km' : '—'}</b></div></div>
+    <table><thead><tr><th>Lp.</th><th>Data</th><th>Cel wyjazdu</th><th>Opis trasy (skąd – dokąd)</th><th class="r">Km</th><th>Kierujący</th></tr></thead><tbody>
+    ${list.map((t, i) => `<tr><td>${i + 1}</td><td>${P(t.date).toLocaleDateString('pl-PL')}<div class="muted">${kmTime(t.start)}–${kmTime(t.end)}</div></td><td>${esc(t.purpose || '')}</td><td>${esc(kmFrom(t))} – ${esc(kmTo(t))}</td><td class="r">${N1.format(t.km)}</td><td>${esc(kier)}</td></tr>`).join('')}
+    </tbody><tfoot><tr><td colspan="4" class="r"><b>Razem w okresie</b></td><td class="r"><b>${N1.format(km)}</b></td><td></td></tr></tfoot></table>
+    <div class="foot">Przebieg jazd liczony z GPS radia X5 System; adresy na podstawie OpenStreetMap. Wydruk z aplikacji Dziennik Auta, ${fmtD(today())}.</div>
+    <div class="sig"><div>Podpis kierującego</div><div>Podpis podatnika</div></div></div></div>`;
+  r.classList.add('open'); r.scrollTop = 0; document.body.style.overflow = 'hidden';
+}
+
 function boot() {
   const q = new URLSearchParams(location.search), h = location.hash.replace('#', '');
-  if (['reminders', 'fuel', 'service'].includes(q.get('tab') || h)) ui.tab = q.get('tab') || h;
+  const kmKod = kmParse(location.href);
+  if (kmKod) { try { history.replaceState(null, '', location.pathname); } catch (e) {} }
+  if (['reminders', 'fuel', 'service', 'km'].includes(q.get('tab') || h)) ui.tab = q.get('tab') || h;
   render({ enter: true });
+  if (kmKod) setTimeout(() => kmContinue(kmKod), 900);
+  else if ((S.trips || []).length) setTimeout(kmGeocode, 3000);
+  // Dziennik już otwarty, a aparat otworzył kolejny kod – zmienia się tylko #
+  addEventListener('hashchange', () => { const k = kmParse(location.href); if (k) { try { history.replaceState(null, '', location.pathname); } catch (e) {} kmContinue(k); } });
   setTimeout(() => $('#splash').classList.add('hide'), rm ? 100 : 1250);
   setTimeout(() => { const el = $('#splash'); el && el.remove(); }, 2100);
   if (S.vehicles.length) {

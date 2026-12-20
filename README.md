@@ -18,6 +18,7 @@ Działa **offline**, otwiera się z ekranu startowego jak zwykła aplikacja, nie
 - **Zdjęcia faktur i dokumentów** przy wpisach serwisowych i tankowaniach, zdjęcie auta na pulpicie, opcjonalne dołączenie zdjęć do raportu sprzedażowego.
 - **Katalog warsztatów** – ocena, telefon, nawigacja, liczba wizyt i suma wydatków z historii serwisowej.
 - **Typy nadwozia** – hatchback, sedan, kombi, SUV, van z własną sylwetką na pulpicie.
+- **Kilometrówka z radia X5 System** (od 1.5.0) – radio w aucie zapisuje jazdy służbowe bez internetu (teczka przy zegarze), a w radiu *Ustawienia → Kilometrówka → Na telefon* pokazuje kody QR. W Dzienniku: *Kilometrówka → Skanuj z radia* (albo zwykły aparat iPhone'a) – kodów może być kilka, skaner zbiera je sam. Miesięczne podsumowanie, cel wyjazdu (z Kalendarza albo dopisany), adresy uzupełniane z OpenStreetMap, ewidencja przebiegu do PDF i CSV. Dane tylko na telefonie; ponowne zeskanowanie nie dubluje jazd i nie nadpisuje poprawek. Biblioteki w `km/`: jsQR (Apache-2.0) i fflate (MIT).
 - **Dodatkowo**: wnioski i podpowiedzi, kalkulator kosztu trasy, kopia zapasowa/przywracanie (JSON), eksport do Excela (CSV), motyw jasny/ciemny/auto, dane demonstracyjne, szybkie skróty z ikony aplikacji (Dodaj tankowanie / Serwis / Terminy), linki do UFG (sprawdzenie OC) i Historia Pojazdu.
 
 ## Publikacja na GitHub Pages (5 minut)

@@ -5,7 +5,7 @@
 (() => {
 'use strict';
 
-const APP_VER = '1.5.0';
+const APP_VER = '1.6.0';
 const KEY = 'dziennik-auta:v1';
 
 /* ---------- narzędzia ---------- */
@@ -124,7 +124,7 @@ const COLORS = ['#6d4aff', '#0ea5e9', '#10b981', '#f43f5e', '#f59e0b', '#ec4899'
 const STATIONS = ['Orlen', 'BP', 'Shell', 'Circle K', 'MOL', 'Moya', 'Amic', 'Auchan', 'Carrefour', 'Intermarché', 'Lidl (ładowarka)', 'GreenWay', 'Tauron (ładowarka)'];
 
 /* ---------- stan ---------- */
-const DEF = () => ({ v: 1, vehicles: [], fuels: [], services: [], reminders: [], shops: [], trips: [], tripsDel: [], active: null, notified: {}, settings: { theme: 'auto', lead: 30, notif: false, hideInstall: false } });
+const DEF = () => ({ v: 1, vehicles: [], fuels: [], services: [], reminders: [], shops: [], trips: [], tripsDel: [], x5Del: [], active: null, notified: {}, settings: { theme: 'auto', lead: 30, notif: false, hideInstall: false } });
 let S = load();
 function load() {
   try {
@@ -634,7 +634,7 @@ function viewReminders() {
 /* ---------- WIDOK: paliwo ---------- */
 function viewFuel() {
   const v = veh(), { list, res } = fuelCalc(v.id), st = stats(v.id, 'all');
-  if (!list.length) return `<div class="vh rise"><h1>Paliwo</h1><p>Historia tankowań i spalanie</p></div><div class="empty glass rise" style="--i:1"><span class="eic">${ic('fuel', 32)}</span><h3>Zacznij od pierwszego tankowania</h3><p>Zatankuj „do pełna” i wpisz litry oraz przebieg. Po drugim pełnym baku obliczymy średnie spalanie.</p><button class="btn sm" data-act="fuel-new">${ic('plus', 17)} Dodaj tankowanie</button></div>`;
+  if (!list.length) return `<div class="vh rise"><h1>Paliwo</h1><p>Historia tankowań i spalanie</p></div><div class="empty glass rise" style="--i:1"><span class="eic">${ic('fuel', 32)}</span><h3>Zacznij od pierwszego tankowania</h3><p>Zatankuj „do pełna” i wpisz litry oraz przebieg. Po drugim pełnym baku obliczymy średnie spalanie.</p><button class="btn sm" data-act="fuel-new">${ic('plus', 17)} Dodaj tankowanie</button><button class="btn sm ghost" data-act="km-scan" style="margin-top:10px">${ic('scan', 17)} Z radia</button></div>`;
   const pt = st.primary, u = FUELS[pt || v.fuel || 'pb95'].u, ids = list.filter(f => res[f.id]);
   const pts = ids.filter(f => res[f.id].t === (pt || 'pb95')).slice(-14).map(f => ({ v: res[f.id].cons, d: f.date }));
   const cs = ids.map(f => res[f.id].cons), best = cs.length ? Math.min(...cs) : null, worst = cs.length ? Math.max(...cs) : null;
@@ -648,7 +648,7 @@ function viewFuel() {
   };
   let idx = 0;
   return `
-  <div class="vh rise" style="--i:0;display:flex;justify-content:space-between;align-items:flex-end;gap:12px"><div><h1>Paliwo</h1><p>${list.length} ${plural(list.length, 'tankowanie', 'tankowania', 'tankowań')} · ${money0(st.fuelCost)}</p></div><button class="btn sm" data-act="fuel-new">${ic('plus', 17)} Dodaj</button></div>
+  <div class="vh rise" style="--i:0;display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px"><div style="flex:1 1 130px"><h1>Paliwo</h1><p>${list.length} ${plural(list.length, 'tankowanie', 'tankowania', 'tankowań')} · ${money0(st.fuelCost)}</p></div><span style="display:flex;gap:8px;flex:none;white-space:nowrap"><button class="btn sm ghost" data-act="km-scan">${ic('scan', 17)} Z radia</button><button class="btn sm" data-act="fuel-new">${ic('plus', 17)} Dodaj</button></span></div>
   <div class="tiles rise" style="--i:1">
     <div class="glass tile wide" style="--tc:#22d3ee"><span class="ti">${ic('gauge', 19)}</span><span class="lb">Średnie spalanie${pt ? ' · ' + FUELS[pt].l : ''}</span><span class="vl num" style="font-size:34px">${pt ? `${cnt(st.avg[pt], 1)}<small>${u}/100 km</small>` : '—'}</span>
       <span class="sb">${last !== null ? `ostatnio ${N1.format(last)} · najlepsze ${N1.format(best)} · najgorsze ${N1.format(worst)}` : 'Dodaj kolejne tankowanie „do pełna”, aby zobaczyć średnią.'}</span></div></div>
@@ -744,6 +744,7 @@ const acts = {
   del: (arg, el) => {
     if (!el.dataset.armed) { el.dataset.armed = '1'; el.innerHTML = `${ic('trash', 18)} Potwierdź usunięcie`; setTimeout(() => { if (el.isConnected) { delete el.dataset.armed; el.innerHTML = `${ic('trash', 18)} Usuń`; } }, 3000); return; }
     const [kind, id] = arg.split('.'); snapshot('Usunięto');
+    if ((kind === 'fuel' || kind === 'svc') && id.startsWith('x5')) (S.x5Del = S.x5Del || []).push(id);   // skasowane tutaj nie wraca z radia
     if (kind === 'fuel') S.fuels = S.fuels.filter(x => x.id !== id);
     if (kind === 'svc') S.services = S.services.filter(x => x.id !== id);
     if (kind === 'rem') S.reminders = S.reminders.filter(x => x.id !== id);
@@ -918,7 +919,7 @@ function fuelSheet(id) {
       e.preventDefault(); const d = formData(form), liters = num(d.liters), ppl = num(d.ppl), total = num(d.total), odo = num(d.odo);
       if (!(liters > 0) || !(odo >= 0) || !(total >= 0)) { toast('Uzupełnij ilość, kwotę i przebieg'); return; }
       const rec = { id: old ? old.id : uid(), vid: v.id, date: d.date, odo, ft: d.ft, liters, ppl: ppl || total / liters, total, full: d.full, station: d.station.trim(), photos: [...photos] };
-      if (old) Object.assign(old, rec); else S.fuels.push(rec);
+      if (old) { Object.assign(old, rec); if (old.src === 'x5') old.ed = 1; } else S.fuels.push(rec);
       bumpOdo(v.id, odo); persist(); closeSheet(); render(); toast(old ? 'Zapisano zmiany' : 'Dodano tankowanie'); vibrate(12);
     });
   });
@@ -945,7 +946,7 @@ function serviceSheet(id) {
     form.addEventListener('submit', e => {
       e.preventDefault(); const d = formData(form), odo = num(d.odo) || 0, cost = num(d.cost) || 0;
       const rec = { id: old ? old.id : uid(), vid: v.id, date: d.date, odo, type: d.type, title: d.title.trim(), cost, shop: d.shop.trim(), notes: d.notes.trim(), photos: [...photos] };
-      if (old) Object.assign(old, rec); else S.services.push(rec);
+      if (old) { Object.assign(old, rec); if (old.src === 'x5') old.ed = 1; } else S.services.push(rec);
       if (odo) bumpOdo(v.id, odo);
       let msg = old ? 'Zapisano zmiany' : 'Dodano wpis';
       if (!old && d.setrem && SVC2REM[d.type]) {
@@ -1323,7 +1324,10 @@ async function kmDecode(o) {
 function kmVehicle(nr) {
   let v = nr && S.vehicles.find(x => kmPlate(x.plate) === kmPlate(nr));
   if (!v && S.vehicles.length === 1 && (!S.vehicles[0].plate || !nr)) { v = S.vehicles[0]; if (nr && !v.plate) v.plate = nr; }
-  if (!v && S.vehicles.length > 1) v = veh();
+  if (!v && S.vehicles.length > 1) {   // kilka aut, brak numeru: to, które już ma wpisy z radia, potem X5 po nazwie, na końcu wybrane
+    const x = [...(S.trips || []), ...S.fuels, ...S.services].find(a => a.src === 'x5' && vById(a.vid));
+    v = (x && vById(x.vid)) || S.vehicles.find(a => /x5/i.test([a.name, a.model].join(' '))) || veh();
+  }
   if (!v) {
     v = { id: uid(), name: 'BMW X5', make: 'BMW', model: 'X5 (E53) 3.0d', year: 2003, plate: nr || '', vin: '', fuel: 'on', odo: '', color: COLORS[S.vehicles.length % COLORS.length], body: 'suv', photo: '' };
     S.vehicles.push(v);
@@ -1359,6 +1363,36 @@ function kmImport(j) {
   persist();
   return { v, nowe, zm, ile: j.t.length, m: j.m };
 }
+/** Tankowania i wydatki z Komputera w radiu (od 1.6.0): f = [czas, litry×100, cena×1000, km, do pełna, stacja], w = [czas, opłata?, nazwa, kwota×100, km]. */
+function x5Import(j) {
+  const v = kmVehicle(j.nr), del = S.x5Del = S.x5Del || []; S.active = v.id;
+  const ile = { fuel: 0, svc: 0, zm: 0 };
+  const wstaw = (lista, id, d, rowny, co) => {
+    if (del.includes(id)) return;
+    const t = lista.find(x => x.id === id);
+    if (!t) {
+      if (lista.some(x => x.vid === v.id && x.src !== 'x5' && x.date === d.date && rowny(x))) return;   // to samo wpisane już ręcznie
+      lista.push({ id, src: 'x5', vid: v.id, ...d }); ile[co]++; return;
+    }
+    if (t.ed) return;   // poprawione w telefonie – zostaje
+    const przed = JSON.stringify(t); Object.assign(t, d); if (JSON.stringify(t) !== przed) ile.zm++;
+  };
+  for (const r of j.f || []) {
+    const liters = r[1] / 100, ppl = r[2] / 1000, total = Math.round(liters * ppl * 100) / 100;
+    wstaw(S.fuels, 'x5f-' + r[0], { date: iso(new Date(r[0] * 1000)), odo: r[3], ft: 'on', liters, ppl, total, full: !!r[4], station: r[5] || '' },
+      x => Math.abs(x.liters - liters) < .3 || (x.odo > 0 && Math.abs(x.odo - r[3]) < 5), 'fuel');
+    bumpOdo(v.id, r[3]);
+  }
+  const bylo = {};
+  for (const r of j.w || []) {
+    const co = r[2] || '', cost = r[3] / 100, k = r[0] + '-' + r[3], nr = bylo[k] = (bylo[k] || 0) + 1;
+    const type = r[1] ? (/^oc\b|ubezp|\bac\b/i.test(co) ? 'ubezpieczenie' : /przegl/i.test(co) ? 'badanie' : 'inne') : /olej/i.test(co) ? 'olej' : /opon/i.test(co) ? 'opony' : /przegl/i.test(co) ? 'przeglad' : 'naprawa';
+    wstaw(S.services, 'x5s-' + k + (nr > 1 ? '-' + nr : ''), { date: iso(new Date(r[0] * 1000)), odo: r[4] || 0, type, title: co, cost, shop: '', notes: '' },
+      x => Math.abs((+x.cost || 0) - cost) < .01, 'svc');
+  }
+  persist();
+  return ile;
+}
 /** Miejscowość i numer domu z OpenStreetMap (raz na sekundę, z pamięcią) – tylko gdy jest internet. */
 let kmGeoRun = false;
 async function kmGeocode() {
@@ -1393,8 +1427,14 @@ async function kmGeocode() {
 }
 async function kmFinish(o) {
   try {
-    const j = await kmDecode(o), r = kmImport(j);
+    const j = await kmDecode(o), komp = j && j.k === 1, r = komp ? x5Import(j) : kmImport(j);
     try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith(KM_CZ)) localStorage.removeItem(k); } } catch (e) {}
+    if (komp) {
+      closeSheet(); ui.tab = r.fuel || !r.svc ? 'fuel' : 'service'; render({ enter: true });
+      const cz = [r.fuel && `${r.fuel} ${plural(r.fuel, 'tankowanie', 'tankowania', 'tankowań')}`, r.svc && `${r.svc} ${plural(r.svc, 'wydatek', 'wydatki', 'wydatków')}`].filter(Boolean);
+      toast(cz.length ? 'Dodano z radia: ' + cz.join(' i ') : r.zm ? 'Zaktualizowano wpisy z radia' : 'Te wpisy już są w Dzienniku');
+      vibrate(14); return;
+    }
     if (r.m) ui.kmM = r.m;
     closeSheet(); ui.tab = 'km'; render({ enter: true });
     toast(r.nowe ? `Dodano ${r.nowe} ${plural(r.nowe, 'jazdę', 'jazdy', 'jazd')} z radia` : r.zm ? 'Zaktualizowano jazdy z radia' : 'Te jazdy już są w Dzienniku');
@@ -1414,7 +1454,7 @@ function kmScanSheet(set) {
   const st = () => { let o = {}; try { o = set ? JSON.parse(localStorage.getItem(KM_CZ + set) || '{}') : {}; } catch (e) {} return o; };
   const o0 = st();
   openSheet('Kody z radia', `<div class="kmscan"><video playsinline muted autoplay></video><i class="ramka"></i></div>
-    <p class="kmprog" id="km-prog">${o0.n ? `Mam ${kmHave(o0)} z ${o0.n}. Trzymaj telefon przy ekranie radia – kody zmieniają się same.` : 'Skieruj aparat na kod na ekranie radia (Ustawienia → Kilometrówka → Na telefon).'}</p>
+    <p class="kmprog" id="km-prog">${o0.n ? `Mam ${kmHave(o0)} z ${o0.n}. Trzymaj telefon przy ekranie radia – kody zmieniają się same.` : 'Skieruj aparat na kod na ekranie radia (przycisk „Na telefon” w Kilometrówce albo w Komputerze).'}</p>
     <div class="kmdots" id="km-dots">${o0.n ? Array.from({ length: o0.n }, (_, i) => `<i class="${o0.p[i + 1] ? 'on' : ''}"></i>`).join('') : ''}</div>`, async sh => {
     const video = $('video', sh), cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
     let jsQR;
@@ -1436,7 +1476,7 @@ function kmScanSheet(set) {
         const p = kod && kmParse(kod.data);
         if (p && (!set || p.set === set)) {
           set = p.set; const o = kmStore(p);
-          $('#km-prog', sh).textContent = kmHave(o) >= o.n ? 'Mam wszystko – wczytuję jazdy…' : `Mam ${kmHave(o)} z ${o.n}. Trzymaj telefon przy ekranie radia.`;
+          $('#km-prog', sh).textContent = kmHave(o) >= o.n ? 'Mam wszystko, wczytuję…' : `Mam ${kmHave(o)} z ${o.n}. Trzymaj telefon przy ekranie radia.`;
           $('#km-dots', sh).innerHTML = Array.from({ length: o.n }, (_, i) => `<i class="${o.p[i + 1] ? 'on' : ''}"></i>`).join('');
           if (kmHave(o) >= o.n) { kmStop(); vibrate(20); kmFinish(o); return; }
         }

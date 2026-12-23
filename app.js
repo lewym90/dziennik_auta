@@ -5,7 +5,7 @@
 (() => {
 'use strict';
 
-const APP_VER = '1.6.0';
+const APP_VER = '1.7.0';
 const KEY = 'dziennik-auta:v1';
 
 /* ---------- narzędzia ---------- */
@@ -747,6 +747,7 @@ const acts = {
     if ((kind === 'fuel' || kind === 'svc') && id.startsWith('x5')) (S.x5Del = S.x5Del || []).push(id);   // skasowane tutaj nie wraca z radia
     if (kind === 'fuel') S.fuels = S.fuels.filter(x => x.id !== id);
     if (kind === 'svc') S.services = S.services.filter(x => x.id !== id);
+    if (kind === 'rem') { const r = S.reminders.find(x => x.id === id); if (r && r.x5) (S.x5Del = S.x5Del || []).push('x5r-' + r.x5); }
     if (kind === 'rem') S.reminders = S.reminders.filter(x => x.id !== id);
     if (kind === 'shop') S.shops = S.shops.filter(x => x.id !== id);
     if (kind === 'trip') { S.trips = (S.trips || []).filter(x => x.id !== id); (S.tripsDel = S.tripsDel || []).push(id); }
@@ -967,14 +968,14 @@ function reminderSheet(id) {
     ${old ? '' : `<div class="fld"><span>Rodzaj terminu</span>${chips('type', Object.entries(RT).map(([k, t]) => ({ k, l: t.l, c: t.c, i: t.i })), r.type)}</div>`}
     <div id="r-title" ${r.type === 'inne' ? '' : 'hidden'}>${fld('Nazwa', inp('title', r.title, 'placeholder="np. Wymiana płynu hamulcowego"'))}</div>
     ${fld('Ważne do (data)', inp('dueDate', r.dueDate, 'type="date"'))}
-    <div id="r-km" ${RT[r.type].km ? '' : 'hidden'}><div class="row2">${fld('Następnie przy (km)', unitIn('dueKm', r.dueKm, 'km', 'type="number" inputmode="numeric" min="0" placeholder="np. 160000"'))}${fld('Co ile km', unitIn('everyKm', r.everyKm || RT[r.type].km || '', 'km', 'type="number" inputmode="numeric" min="0"'))}</div></div>
+    <div id="r-km" ${RT[r.type].km || r.dueKm ? '' : 'hidden'}><div class="row2">${fld('Następnie przy (km)', unitIn('dueKm', r.dueKm, 'km', 'type="number" inputmode="numeric" min="0" placeholder="np. 160000"'))}${fld('Co ile km', unitIn('everyKm', r.everyKm || RT[r.type].km || '', 'km', 'type="number" inputmode="numeric" min="0"'))}</div></div>
     ${fld('Powtarzaj co (miesięcy)', unitIn('everyMonths', r.everyMonths || '', 'mies.', 'type="number" inputmode="numeric" min="0" placeholder="12"'))}
     ${fld('Notatki', inp('notes', r.notes, `placeholder="${esc(RT[r.type].ph)}" id="r-notes"`))}
     <p class="note" id="r-hint"></p>
     <div class="sh-actions"><button class="btn" type="submit">${ic('check', 19)} ${old ? 'Zapisz' : 'Dodaj termin'}</button>${old ? `<button class="btn danger" type="button" data-act="del:rem.${id}">${ic('trash', 18)} Usuń</button>` : ''}</div></form>`;
   openSheet(old ? `Edytuj: ${remTitle(old)}` : 'Nowy termin', body, sh => {
     const form = fm($('form', sh));
-    const upd = () => { const t = RT[form.type ? form.type.value : r.type]; $('#r-title', sh).hidden = (form.type ? form.type.value : r.type) !== 'inne'; $('#r-km', sh).hidden = !t.km; $('#r-notes', sh).placeholder = t.ph; if (!old) { form.everyMonths.value = t.m || ''; if (t.km) form.everyKm.value = t.km; } $('#r-hint', sh).textContent = (form.type ? form.type.value : r.type) === 'oc' ? 'Wskazówka: polisa OC wznawia się zwykle automatycznie — sprawdź datę w polisie i porównaj oferty przed odnowieniem.' : ''; };
+    const upd = () => { const t = RT[form.type ? form.type.value : r.type]; $('#r-title', sh).hidden = (form.type ? form.type.value : r.type) !== 'inne'; $('#r-km', sh).hidden = !t.km && !(old && old.dueKm); $('#r-notes', sh).placeholder = t.ph; if (!old) { form.everyMonths.value = t.m || ''; if (t.km) form.everyKm.value = t.km; } $('#r-hint', sh).textContent = (form.type ? form.type.value : r.type) === 'oc' ? 'Wskazówka: polisa OC wznawia się zwykle automatycznie — sprawdź datę w polisie i porównaj oferty przed odnowieniem.' : ''; };
     if (form.type) form.type.addEventListener('change', upd); upd();
     form.addEventListener('submit', e => {
       e.preventDefault(); const d = formData(form);
@@ -986,13 +987,13 @@ function reminderSheet(id) {
   });
 }
 function renewSheet(id) {
-  const r = S.reminders.find(x => x.id === id), t = RT[r.type] || RT.inne, info = remInfo(r), odo = curOdo(r.vid);
+  const r = S.reminders.find(x => x.id === id), t = RT[r.type] || RT.inne, info = remInfo(r), odo = curOdo(r.vid), maKm = !!(t.km || r.dueKm);
   const base = r.dueDate && r.dueDate >= today() ? r.dueDate : today();
-  const nd = r.everyMonths ? addMonths(base, r.everyMonths) : '', nk = t.km ? odo + (r.everyKm || t.km) : '';
+  const nd = r.everyMonths ? addMonths(base, r.everyMonths) : '', nk = maKm ? odo + (r.everyKm || t.km) : '';
   const body = `<form class="form" autocomplete="off">
     <div class="glass banner lv-${info.level}" style="box-shadow:none"><span class="bi">${ic(t.i, 24)}</span><div><b>${esc(remTitle(r))}</b><span>${esc(info.text)}${info.sub ? ' · ' + esc(info.sub) : ''}</span></div></div>
-    <div class="row2">${fld('Wykonano dnia', inp('done', today(), 'type="date" required'))}${t.km ? fld('Przebieg (km)', inp('odo', odo, 'type="number" inputmode="numeric" min="0"')) : ''}</div>
-    <div class="row2">${fld('Nowy termin', inp('dueDate', nd, 'type="date"'))}${t.km ? fld('Następnie przy (km)', unitIn('dueKm', nk, 'km', 'type="number" inputmode="numeric" min="0"')) : ''}</div>
+    <div class="row2">${fld('Wykonano dnia', inp('done', today(), 'type="date" required'))}${maKm ? fld('Przebieg (km)', inp('odo', odo, 'type="number" inputmode="numeric" min="0"')) : ''}</div>
+    <div class="row2">${fld('Nowy termin', inp('dueDate', nd, 'type="date"'))}${maKm ? fld('Następnie przy (km)', unitIn('dueKm', nk, 'km', 'type="number" inputmode="numeric" min="0"')) : ''}</div>
     ${fld('Koszt (opcjonalnie)', unitIn('cost', '', 'zł', 'type="number" inputmode="decimal" step="any" min="0" placeholder="0,00"'))}
     ${swtch('log', 'Dodaj do historii serwisowej', 'Wpis pojawi się w Serwisie i w raporcie', true)}
     <div class="sh-actions"><button class="btn" type="submit">${ic('check', 19)} Gotowe</button><button class="btn ghost" type="button" data-act="rem-edit:${id}">${ic('edit', 18)} Edytuj termin</button></div></form>`;
@@ -1000,9 +1001,9 @@ function renewSheet(id) {
     const form = fm($('form', sh));
     form.addEventListener('submit', e => {
       e.preventDefault(); const d = formData(form), cost = num(d.cost) || 0;
-      if (d.log) S.services.push({ id: uid(), vid: r.vid, date: d.done, odo: t.km ? (num(d.odo) || 0) : 0, type: t.svc || 'inne', title: remTitle(r) + (r.notes ? ' – ' + r.notes : ''), cost, shop: '', notes: '' });
-      if (t.km && num(d.odo)) bumpOdo(r.vid, num(d.odo));
-      r.dueDate = d.dueDate || ''; r.dueKm = t.km ? (num(d.dueKm) || '') : '';
+      if (d.log) S.services.push({ id: uid(), vid: r.vid, date: d.done, odo: maKm ? (num(d.odo) || 0) : 0, type: t.svc || 'inne', title: remTitle(r) + (r.notes ? ' – ' + r.notes : ''), cost, shop: '', notes: '' });
+      if (maKm && num(d.odo)) bumpOdo(r.vid, num(d.odo));
+      r.dueDate = d.dueDate || ''; r.dueKm = maKm ? (num(d.dueKm) || '') : '';
       persist(); closeSheet(); render(); toast('Termin zaktualizowany ✓', false, r.dueDate ? r.id : null); confetti(); vibrate([10, 40, 18]);
     });
   });
@@ -1366,7 +1367,7 @@ function kmImport(j) {
 /** Tankowania i wydatki z Komputera w radiu (od 1.6.0): f = [czas, litry×100, cena×1000, km, do pełna, stacja], w = [czas, opłata?, nazwa, kwota×100, km]. */
 function x5Import(j) {
   const v = kmVehicle(j.nr), del = S.x5Del = S.x5Del || []; S.active = v.id;
-  const ile = { fuel: 0, svc: 0, zm: 0 };
+  const ile = { fuel: 0, svc: 0, rem: 0, zm: 0 };
   const wstaw = (lista, id, d, rowny, co) => {
     if (del.includes(id)) return;
     const t = lista.find(x => x.id === id);
@@ -1389,6 +1390,24 @@ function x5Import(j) {
     const type = r[1] ? (/^oc\b|ubezp|\bac\b/i.test(co) ? 'ubezpieczenie' : /przegl/i.test(co) ? 'badanie' : 'inne') : /olej/i.test(co) ? 'olej' : /opon/i.test(co) ? 'opony' : /przegl/i.test(co) ? 'przeglad' : 'naprawa';
     wstaw(S.services, 'x5s-' + k + (nr > 1 ? '-' + nr : ''), { date: iso(new Date(r[0] * 1000)), odo: r[4] || 0, type, title: co, cost, shop: '', notes: '' },
       x => Math.abs((+x.cost || 0) - cost) < .01, 'svc');
+  }
+  // terminy z Serwisu: s = [id, nazwa, dzień, przebieg, co mies., co km, ostatni przebieg]. Wygrywa ostatnia zmiana: radio poprawia
+  // termin tylko wtedy, gdy w radiu coś się zmieniło od poprzedniego skanowania – odnowienie zrobione w telefonie zostaje.
+  for (const r of j.s || []) {
+    const key = r[0], v5 = JSON.stringify(r); if (del.includes('x5r-' + key)) continue;
+    const type = { olej: 'olej', przeglad: 'przeglad', oc: 'oc', opony: 'opony' }[key] || (/rozrz/i.test(r[1]) ? 'rozrzad' : 'inne');
+    const d = { title: type === 'inne' || type === 'opony' ? r[1] : '', dueDate: r[2] ? iso(new Date(r[2] * 1000)) : '', dueKm: r[3] || '', everyMonths: r[4] || 0, everyKm: r[5] || '' };
+    if (r[6]) bumpOdo(v.id, r[6]);
+    let t = S.reminders.find(x => x.vid === v.id && x.x5 === key);
+    if (t) { if (t.x5v !== v5) { Object.assign(t, d, { x5v: v5 }); ile.zm++; } continue; }
+    // ten sam termin wpisany już ręcznie – nie dublujemy, zostaje późniejsza data
+    t = S.reminders.find(x => x.vid === v.id && !x.x5 && x.type === type && (type !== 'inne' || (x.title || '').trim().toLowerCase() === r[1].trim().toLowerCase()));
+    if (t) {
+      const nowszy = (t.dueDate || t.dueKm) && (t.dueDate || '') >= d.dueDate && (+t.dueKm || 0) >= (+d.dueKm || 0);
+      if (!nowszy) { Object.assign(t, d); ile.rem++; }
+      Object.assign(t, { x5: key, x5v: v5 }); continue;
+    }
+    S.reminders.push({ id: uid(), vid: v.id, type, notes: '', x5: key, x5v: v5, ...d }); ile.rem++;
   }
   persist();
   return ile;
@@ -1430,9 +1449,9 @@ async function kmFinish(o) {
     const j = await kmDecode(o), komp = j && j.k === 1, r = komp ? x5Import(j) : kmImport(j);
     try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith(KM_CZ)) localStorage.removeItem(k); } } catch (e) {}
     if (komp) {
-      closeSheet(); ui.tab = r.fuel || !r.svc ? 'fuel' : 'service'; render({ enter: true });
-      const cz = [r.fuel && `${r.fuel} ${plural(r.fuel, 'tankowanie', 'tankowania', 'tankowań')}`, r.svc && `${r.svc} ${plural(r.svc, 'wydatek', 'wydatki', 'wydatków')}`].filter(Boolean);
-      toast(cz.length ? 'Dodano z radia: ' + cz.join(' i ') : r.zm ? 'Zaktualizowano wpisy z radia' : 'Te wpisy już są w Dzienniku');
+      closeSheet(); ui.tab = r.fuel ? 'fuel' : r.svc ? 'service' : r.rem ? 'reminders' : 'fuel'; render({ enter: true });
+      const cz = [r.fuel && `${r.fuel} ${plural(r.fuel, 'tankowanie', 'tankowania', 'tankowań')}`, r.svc && `${r.svc} ${plural(r.svc, 'wydatek', 'wydatki', 'wydatków')}`, r.rem && `${r.rem} ${plural(r.rem, 'termin', 'terminy', 'terminów')}`].filter(Boolean);
+      toast(cz.length ? 'Dodano z radia: ' + cz.join(', ') : r.zm ? 'Zaktualizowano wpisy z radia' : 'Te wpisy już są w Dzienniku');
       vibrate(14); return;
     }
     if (r.m) ui.kmM = r.m;
